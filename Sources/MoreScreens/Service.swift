@@ -6,18 +6,21 @@ import UserNotifications
 @Observable @MainActor
 final class Service {
     var screens: [Desktop] = []
+    let mac: MacDisplay
     var current: Desktop
     var error: String?
     var connected = false
     var loginStatus = Service.login.status
     var notifications = UNAuthorizationStatus.notDetermined
-    static let login = SMAppService.agent(plistName: "app.morescreens.login.plist")
+    static let login = SMAppService.mainApp
 
     init() {
         let names = UserDefaults.standard.stringArray(forKey: "screens") ?? ["Main"]
         let saved = names.filter(Screen.validName).prefix(8).map { Desktop($0) }
         let main = saved.first ?? Desktop("Main")
-        current = main
+        let display = MacDisplay()
+        mac = display
+        current = display.session
         screens = saved.isEmpty ? [main] : saved
     }
 
@@ -52,11 +55,19 @@ final class Service {
                         let args = request["arguments"] as? Object
                     else { throw Failure("Invalid request.") }
                     try Tool.validate(tool, args)
-                    let screen = try self.screen(name)
                     let activity = ProcessInfo.processInfo.beginActivity(
                         options: [.userInitiatedAllowingIdleSystemSleep], reason: "Run a screen action")
                     defer { ProcessInfo.processInfo.endActivity(activity) }
-                    reply(try await screen.call(tool, args))
+                    if tool.hasPrefix("mac_") {
+                        if tool != "mac_status" && !self.current.monitoring { self.current = self.mac.session }
+                        reply(try await self.mac.call(tool, args))
+                    } else {
+                        let screen = try self.screen(name)
+                        if tool != "screen_status" && !self.current.monitoring && !self.mac.connected {
+                            self.current = screen
+                        }
+                        reply(try await screen.call(tool, args))
+                    }
                 } catch { reply(Reply.text(error.localizedDescription, error: true)) }
             }
         }
@@ -67,16 +78,30 @@ final class Service {
         let defaults = UserDefaults.standard
         guard Bundle.main.bundleIdentifier == "app.morescreens.desktop",
             Bundle.main.bundleURL.deletingLastPathComponent().lastPathComponent == "Applications",
-            !defaults.bool(forKey: "checkedLogin")
+            !defaults.bool(forKey: "checkedMainLogin")
         else { return }
-        defaults.set(true, forKey: "checkedLogin")
-        guard Self.login.status == .notRegistered else { return }
-        await setLogin(true)
+
+        // Version 1 used a LaunchAgent. Keep its plist only to retire that
+        // registration. Never turn a disabled login preference back on.
+        let previous = SMAppService.agent(plistName: "app.morescreens.login.plist")
+        let migrate = previous.status == .enabled
+        if Self.login.status == .notRegistered && (migrate || !defaults.bool(forKey: "checkedLogin")) {
+            await setLogin(true)
+            guard Self.login.status == .enabled || Self.login.status == .requiresApproval else { return }
+        }
+        if migrate {
+            do { try await previous.unregister() } catch {
+                self.error = error.localizedDescription
+                return
+            }
+        }
+        defaults.set(true, forKey: "checkedMainLogin")
     }
 
     func setLogin(_ enabled: Bool) async {
         do {
             if enabled { try Self.login.register() } else { try await Self.login.unregister() }
+            UserDefaults.standard.set(true, forKey: "checkedLogin")
         } catch { self.error = error.localizedDescription }
         loginStatus = Self.login.status
     }

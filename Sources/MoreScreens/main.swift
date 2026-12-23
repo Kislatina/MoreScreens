@@ -39,13 +39,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
         }
         NSApp.mainMenu = menu
         signal(SIGPIPE, SIG_IGN)
+        AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 0.5)
         do { try service.start() } catch is Channel.AlreadyServing {
             // The first instance may still be binding its socket.
             exit(EXIT_SUCCESS)
         } catch { service.error = error.localizedDescription }
         UNUserNotificationCenter.current().delegate = self
         Task { await service.registerInstalledAppOnce() }
-        if !CommandLine.arguments.contains("--background") { show() }
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(layoutChanged),
+            name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        let event = NSAppleEventManager.shared().currentAppleEvent
+        let login = event?.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
+        if !login && !CommandLine.arguments.contains("--background") { show() }
+    }
+
+    @objc private func layoutChanged() {
+        service.mac.validateLayout()
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -55,7 +65,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
 
     func show() {
         if window == nil {
-            if let paused = service.screens.first(where: { $0.control.owner == .waiting }),
+            if let paused = ([service.mac.session] + service.screens).first(where: { $0.control.owner == .waiting }),
                 service.current.control.owner != .waiting
             {
                 service.current = paused
@@ -87,15 +97,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
     }
 
     func windowWillClose(_ notification: Notification) {
-        service.screens.forEach { $0.monitoring = false }
+        for screen in [service.mac.session] + service.screens { screen.monitoring = false }
         window?.contentViewController = nil
         window = nil
+        // An accessory app can otherwise remain the keyboard owner with no UI.
+        if NSApp.isActive { NSApp.hide(nil) }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     func applicationWillTerminate(_ notification: Notification) {
-        service.screens.forEach { $0.browser?.closeBrowser() }
+        service.mac.disconnect(disableAutoConnect: false)
+        for screen in service.screens { screen.browser?.closeBrowser() }
     }
 
     nonisolated func userNotificationCenter(
@@ -110,7 +123,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
     ) async {
         let name = response.notification.request.identifier
         await MainActor.run {
-            if let screen = service.screens.first(where: { $0.name == name }) { service.current = screen }
+            if let screen = ([service.mac.session] + service.screens).first(where: { $0.name == name }) {
+                service.current = screen
+            }
             show()
         }
     }

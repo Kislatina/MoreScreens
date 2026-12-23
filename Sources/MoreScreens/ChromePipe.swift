@@ -66,7 +66,7 @@ final class ChromePipe {
             ["HOME", "USER", "LOGNAME", "TMPDIR", "LANG", "PATH"].compactMap { key in
                 ProcessInfo.processInfo.environment[key].map { key + "=" + $0 }
             }.map { strdup($0) } + [nil]
-        defer { (argv + env).forEach { free($0) } }
+        defer { for argument in argv + env { free(argument) } }
         let status = argv.withUnsafeBufferPointer {
             posix_spawn(&pid, executable, &actions, &attributes, $0.baseAddress!, env)
         }
@@ -111,7 +111,7 @@ final class ChromePipe {
         writer = nil
         let outstanding = pending
         pending.removeAll()
-        outstanding.values.forEach { $0.resume(throwing: Failure("The browser disconnected.")) }
+        for call in outstanding.values { call.resume(throwing: Failure("The browser disconnected.")) }
         onExit?()
     }
 

@@ -17,10 +17,12 @@ final class Desktop: Identifiable {
     var lastActivity = Date()
     var notice: String?
     var browser: ChromePipe?
+    @ObservationIgnored var cancelObservation: (() -> Void)?
     @ObservationIgnored var humanQueue: Task<Void, Never>?
     @ObservationIgnored private var nextID = 1
     @ObservationIgnored private var lastRequest: Date?
     @ObservationIgnored private var targets: [String: Object] = [:]
+    @ObservationIgnored private var createsInFlight = 0
     @ObservationIgnored private var attaching = Set<String>()
 
     private var lockKey: String { "manual." + name.lowercased() }
@@ -56,6 +58,7 @@ final class Desktop: Identifiable {
 
     func take() {
         control.take()
+        cancelObservation?()
         UserDefaults.standard.set(true, forKey: lockKey)
         resetInput()
     }
@@ -76,7 +79,7 @@ final class Desktop: Identifiable {
         pressed = nil
     }
 
-    func requestHelp(_ reason: String) async throws -> Object {
+    func requestHelp(_ reason: String, statusTool: String = "screen_status") async throws -> Object {
         if let lastRequest, Date().timeIntervalSince(lastRequest) < 30 {
             throw Failure("Wait 30 seconds between help requests.")
         }
@@ -86,7 +89,7 @@ final class Desktop: Identifiable {
         let revision = control.revision
         let center = UNUserNotificationCenter.current()
         let settings = await center.notificationSettings()
-        guard revision == control.revision else { return try Reply.json(info) }
+        guard revision == control.revision else { return Reply.text("Control changed. Poll \(statusTool).") }
         if [.authorized, .provisional].contains(settings.authorizationStatus) {
             let message = UNMutableNotificationContent()
             message.title = "\(name) needs your help"
@@ -94,12 +97,16 @@ final class Desktop: Identifiable {
             message.sound = .default
             do {
                 try await center.add(UNNotificationRequest(identifier: name, content: message, trigger: nil))
-                return Reply.text("Paused. Notification requested. Poll screen_status.")
+                guard revision == control.revision else {
+                    if control.owner == .agent { center.removeDeliveredNotifications(withIdentifiers: [name]) }
+                    return Reply.text("Control changed. Poll \(statusTool).")
+                }
+                return Reply.text("Paused. Notification requested. Poll \(statusTool).")
             } catch { notice = "Notification delivery failed." }
         } else {
             notice = "Notifications are off."
         }
-        return Reply.text("Paused. Open MoreScreens to help. Notifications are unavailable. Poll screen_status.")
+        return Reply.text("Paused. Open MoreScreens to help. Notifications are unavailable. Poll \(statusTool).")
     }
 
     private func start() async throws -> ChromePipe {
@@ -141,7 +148,9 @@ final class Desktop: Identifiable {
             } else if method == "Target.targetCreated" {
                 // A link may have opened a new window. Let explicit creates claim their target first.
                 Task {
-                    try? await Task.sleep(for: .milliseconds(200))
+                    while createsInFlight > 0 {
+                        try? await Task.sleep(for: .milliseconds(30))
+                    }
                     guard let pipe = browser, targets[target] != nil, !attaching.contains(target),
                         !pages.contains(where: { $0.target == target })
                     else { return }
@@ -156,6 +165,15 @@ final class Desktop: Identifiable {
             guard let target = params["targetId"] as? String else { return }
             targets.removeValue(forKey: target)
             pages.removeAll { $0.target == target }
+            if targets.isEmpty, let pipe = browser {
+                Task { [weak self, weak pipe] in
+                    try? await Task.sleep(for: .seconds(2))
+                    guard let self, let pipe, self.browser === pipe, self.pages.isEmpty, self.targets.isEmpty,
+                        self.attaching.isEmpty, self.createsInFlight == 0, !self.busy
+                    else { return }
+                    pipe.closeBrowser()
+                }
+            }
         case "Page.frameNavigated":
             if let frame = params["frame"] as? Object, frame["parentId"] == nil,
                 let address = frame["url"] as? String
@@ -201,18 +219,24 @@ final class Desktop: Identifiable {
     }
 
     func check(_ revision: UInt64) throws {
-        guard control.revision == revision else { throw Failure("Control changed. Check screen_status.") }
+        guard control.revision == revision else { throw Failure("Control changed. Check screen ownership.") }
     }
 
     func open(_ url: URL, revision: UInt64) async throws {
         guard pages.count + attaching.count < 8 else { throw Failure("Close a window first (limit 8).") }
         let pipe = try await start()
         try check(revision)
-        let result = try await pipe.call("Target.createTarget", ["url": "about:blank"])
-        guard let target = result["targetId"] as? String else { throw Failure("Browser did not return a window.") }
-        let page = try await attach(target, pipe: pipe)
+        let page = try await createPage(pipe)
         try check(revision)
         try await page.navigate(url)
+    }
+
+    private func createPage(_ pipe: ChromePipe) async throws -> Page {
+        createsInFlight += 1
+        defer { createsInFlight -= 1 }
+        let result = try await pipe.call("Target.createTarget", ["url": "about:blank"])
+        guard let target = result["targetId"] as? String else { throw Failure("Browser did not return a window.") }
+        return try await attach(target, pipe: pipe)
     }
 
     func focus(_ page: Page) async throws {

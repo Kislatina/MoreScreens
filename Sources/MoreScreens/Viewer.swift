@@ -15,11 +15,14 @@ struct Viewer: View {
         var id: String { rawValue }
     }
     var screen: Desktop { service.current }
+    var isMac: Bool { screen === service.mac.session }
     var selection: Binding<String?> {
         Binding(
             get: { screen.name },
             set: { name in
-                if let item = service.screens.first(where: { $0.name == name }) { service.current = item }
+                if let item = ([service.mac.session] + service.screens).first(where: { $0.name == name }) {
+                    service.current = item
+                }
             })
     }
 
@@ -29,13 +32,15 @@ struct Viewer: View {
                 .navigationSplitViewColumnWidth(min: 184, ideal: 214, max: 280)
         } detail: {
             ZStack {
-                if screen.pages.isEmpty {
+                if isMac {
+                    MacViewer(mac: service.mac)
+                } else if screen.pages.isEmpty {
                     Welcome(screen: screen, sheet: $sheet)
                 } else {
                     monitor
                 }
                 if targeted {
-                    Text("Open link in \(screen.name)")
+                    Text(isMac ? "Open Mac app" : "Open link in \(screen.name)")
                         .font(.headline)
                         .padding()
                         .glassEffect()
@@ -44,11 +49,16 @@ struct Viewer: View {
                 }
             }
             .onReceive(NotificationCenter.default.publisher(for: .openScreenLink)) { _ in
-                guard sheet == nil else { return }
+                guard sheet == nil, !isMac else { return }
                 sheet = .link
             }
             .dropDestination(for: URL.self) { items, _ in
                 guard let url = items.first else { return false }
+                if isMac {
+                    guard url.isFileURL, url.pathExtension == "app" else { return false }
+                    service.mac.launchForUser(url)
+                    return true
+                }
                 open(url.absoluteString)
                 return true
             } isTargeted: {
@@ -58,13 +68,18 @@ struct Viewer: View {
                 if let message = screen.control.message { helpBanner(message) }
             }
             .navigationTitle("MoreScreens")
-            .navigationSubtitle("\(screen.name) · \(screen.status)")
+            .navigationSubtitle("\(screen.name) · \(isMac ? service.mac.status : screen.status)")
             .toolbar { controls }
             .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+            .onChange(of: screen.name) { old, _ in
+                if old == service.mac.session.name { service.mac.session.monitoring = false }
+            }
             .task(id: screen.name) { [screen] in
                 screen.monitoring = true
-                defer { screen.monitoring = false }
-                await screen.refresh()
+                if screen !== service.mac.session {
+                    defer { screen.monitoring = false }
+                    await screen.refresh()
+                }
             }
         }
         .navigationSplitViewStyle(.balanced)
@@ -72,7 +87,7 @@ struct Viewer: View {
         .sheet(item: $sheet) { kind in
             switch kind {
             case .settings: Preferences(service: service)
-            case .connect: Connection(service: service, name: screen.name)
+            case .connect: Connection(service: service, name: isMac ? "Main" : screen.name)
             case .link: EntrySheet(isName: false) { open($0) }
             case .add:
                 EntrySheet(isName: true) { name in
@@ -111,7 +126,18 @@ struct Viewer: View {
 
     var sidebar: some View {
         List(selection: selection) {
-            Section("Screens") {
+            Section("Displays") {
+                HStack(spacing: 10) {
+                    Image(systemName: service.mac.session.control.owner == .waiting ? "hand.raised.fill" : "display")
+                        .foregroundStyle(service.mac.session.control.owner == .waiting ? Color.orange : .primary)
+                        .font(.title3)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Mac Display").font(.body.weight(.medium))
+                        Text(service.mac.status).font(.caption).foregroundStyle(.secondary)
+                    }
+                }.padding(.vertical, 5).tag(service.mac.session.name)
+            }
+            Section("Browsers") {
                 ForEach(service.screens) { item in
                     HStack(spacing: 10) {
                         Image(systemName: item.control.owner == .waiting ? "hand.raised.fill" : "display")
@@ -144,7 +170,7 @@ struct Viewer: View {
         .navigationTitle("MoreScreens")
         .safeAreaInset(edge: .bottom) {
             HStack {
-                Button("New Screen", systemImage: "plus") { sheet = .add }
+                Button("New Browser", systemImage: "plus") { sheet = .add }
                     .disabled(service.screens.count >= 8)
                 Spacer()
                 Button("Settings", systemImage: "gearshape") { sheet = .settings }
@@ -164,38 +190,51 @@ struct Viewer: View {
                 }
             }.help("Toggle sidebar")
         }
-        ToolbarItemGroup(placement: .primaryAction) {
-            Button("Open Link", systemImage: "plus") { sheet = .link }.help("Open a link in a new window")
-            Menu("Windows", systemImage: "rectangle.on.rectangle") {
-                if screen.pages.isEmpty { Text("No windows") }
-                ForEach(screen.pages.reversed()) { page in
-                    Button {
-                        if screen.control.owner != .human { screen.take() }
-                        screen.human { screen, _ in try await screen.focus(page) }
-                    } label: {
-                        Label(page.host, systemImage: page === screen.front ? "checkmark" : "globe")
+        if isMac {
+            ToolbarItem(placement: .primaryAction) {
+                WindowPicker(mac: service.mac)
+            }
+        } else {
+            ToolbarItemGroup(placement: .primaryAction) {
+                Button("Open Link", systemImage: "plus") { sheet = .link }.help("Open a link in a new window")
+                Menu("Windows", systemImage: "rectangle.on.rectangle") {
+                    if screen.pages.isEmpty { Text("No windows") }
+                    ForEach(screen.pages.reversed()) { page in
+                        Button {
+                            if screen.control.owner != .human { screen.take() }
+                            screen.human { screen, _ in try await screen.focus(page) }
+                        } label: {
+                            Label(page.host, systemImage: page === screen.front ? "checkmark" : "globe")
+                        }
                     }
                 }
+                .help("Switch windows and take control")
             }
-            .help("Switch windows and take control")
         }
         ToolbarSpacer(.fixed, placement: .primaryAction)
         ToolbarItem(placement: .primaryAction) {
             if screen.control.owner == .human {
                 Button("Return to Agent", systemImage: "arrow.uturn.backward") { screen.release() }
+                    .accessibilityLabel("Return to Agent")
                     .labelStyle(.titleAndIcon)
                     .buttonStyle(.glassProminent)
                     .tint(Color(red: 0.03, green: 0.37, blue: 0.32))
             } else {
                 Button("Take Control", systemImage: "cursorarrow.click") { screen.take() }
                     .labelStyle(.titleAndIcon)
+                    .accessibilityLabel("Take Control")
                     .help("Pause agent input and hide the screen from the agent")
             }
         }
         ToolbarItem(placement: .primaryAction) {
             Menu("More", systemImage: "ellipsis") {
                 Button("Connect Agent…", systemImage: "cable.connector") { sheet = .connect }
-                Button("New Screen…", systemImage: "plus.rectangle") { sheet = .add }
+                if isMac && service.mac.connected {
+                    Button("Disconnect Display", systemImage: "display.trianglebadge.exclamationmark") {
+                        service.mac.disconnect()
+                    }
+                }
+                Button("New Browser…", systemImage: "plus.rectangle") { sheet = .add }
                 Button("Settings…", systemImage: "gearshape") { sheet = .settings }
                 Divider()
                 Button("Close Viewer", systemImage: "xmark") { NSApp.keyWindow?.performClose(nil) }

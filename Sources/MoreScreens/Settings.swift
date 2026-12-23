@@ -41,7 +41,7 @@ struct Connection: View {
                 .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
                 .padding(14).background(.quaternary, in: .rect(cornerRadius: 12))
             Text(
-                "Trusted clients can see and control this screen whenever agent control is on. Take control before signing in."
+                "Clients can access this browser and the shared Mac display under agent control. Only connect trusted clients."
             )
             .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if service.notifications == .notDetermined {
