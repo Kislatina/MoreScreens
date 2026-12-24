@@ -7,12 +7,22 @@
     <key>CFBundleExecutable</key><string>MoreScreens</string>
     <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleVersion</key><string>2</string>
-    <key>CFBundleShortVersionString</key><string>1.1.0</string>
+    <key>CFBundleVersion</key><string>3</string>
+    <key>CFBundleShortVersionString</key><string>1.1.1</string>
     <key>LSMinimumSystemVersion</key><string>26.0</string>
     <key>LSUIElement</key><true/>
     <key>NSPrincipalClass</key><string>NSApplication</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSSupportsAutomaticTermination</key><false/>
     <key>NSSupportsSuddenTermination</key><false/>
+    <key>SUFeedURL</key><string>https://api.justmore.space/v1/morescreens/appcast.xml</string>
+    <key>SUPublicEDKey</key><string>B57Rkg9W2Zcf0fTUhxaogR8E9DupSDAeIVCgTr/5DQU=</string>
+    <key>SUEnableAutomaticChecks</key><true/>
+    <key>SUScheduledCheckInterval</key><integer>7200</integer>
+    <key>SUScheduledImpatientCheckInterval</key><integer>7200</integer>
+    <key>SUAutomaticallyUpdate</key><true/>
+    <key>SUVerifyUpdateBeforeExtraction</key><true/>
+    <key>SURequireSignedFeed</key><true/>
+    <key>SURequireFeedBundleIdentifier</key><true/>
+    <key>SUAllowsPackageUpdates</key><false/>
 </dict></plist>

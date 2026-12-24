@@ -4,6 +4,14 @@
 
 Run Mac apps on a second display controlled by an MCP agent. MoreScreens creates a 1440 × 900 extended monitor in your existing macOS session. No virtual machine is required. Watch the display in a native SwiftUI window, take over when needed, and close the viewer without stopping the agent.
 
+## Install on macOS 26 or later
+
+[Download the universal DMG](https://api.justmore.space/download/MoreScreens.dmg) for Apple silicon or Intel. Open it, drag **MoreScreens** into Applications, eject the disk image and open the installed copy. Grant the permissions described below to use the display.
+
+This build is ad hoc signed and has no Apple notarization. If macOS cannot verify the developer, [review Apple's guidance](https://support.apple.com/en-us/102445). Only if you trust the download, choose **System Settings → Privacy & Security → Open Anyway** after the first launch attempt. [Check the SHA-256 digest](https://api.justmore.space/download/MoreScreens.dmg.sha256) before installing.
+
+While running, the app checks `api.justmore.space` every two hours. Sparkle verifies the signed feed and download, stages the update and installs it at normal quit. Use **Update…** to review and restart sooner, or **Settings → Software Updates** to change the defaults or check manually. Update checks do not include account details or screen contents.
+
 ## Use the second display
 
 1. Open MoreScreens and choose **Mac Display**. Allow **Accessibility** for window placement, controls and the pointer boundary, and **Screen Recording** for the live view and screenshots. If macOS asks for a restart, use **More → Quit MoreScreens** and open the installed copy again. Closing the window keeps the service running.

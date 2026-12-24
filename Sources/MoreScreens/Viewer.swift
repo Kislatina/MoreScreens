@@ -83,6 +83,9 @@ struct Viewer: View {
             }
         }
         .navigationSplitViewStyle(.balanced)
+        .safeAreaInset(edge: .top, spacing: 0) {
+            UpdateBanner().padding(.horizontal, 12)
+        }
         .frame(minWidth: 760, minHeight: 500)
         .sheet(item: $sheet) { kind in
             switch kind {

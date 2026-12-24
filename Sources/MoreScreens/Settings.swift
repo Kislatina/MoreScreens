@@ -109,6 +109,7 @@ struct Preferences: View {
                         "Closing the viewer leaves your screens running. Reopen MoreScreens from Applications or Spotlight."
                     )
                 }
+                if AppUpdates.shared.enabled { UpdateSettings() }
                 Section("On this Mac") {
                     LabeledContent("MCP service", value: service.connected ? "Running" : "Unavailable")
                     LabeledContent(
@@ -118,7 +119,7 @@ struct Preferences: View {
             }
             .formStyle(.grouped)
         }
-        .frame(width: 450, height: 396)
+        .frame(width: 450, height: 540)
         .task { await service.permissions() }
         .onChange(of: state) { Task { await service.permissions() } }
     }

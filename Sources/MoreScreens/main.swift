@@ -44,6 +44,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
             // The first instance may still be binding its socket.
             exit(EXIT_SUCCESS)
         } catch { service.error = error.localizedDescription }
+        AppUpdates.shared.start()
         UNUserNotificationCenter.current().delegate = self
         Task { await service.registerInstalledAppOnce() }
         NotificationCenter.default.addObserver(
