@@ -19,7 +19,7 @@ While running, the app checks `api.justmore.space` every two hours. Sparkle veri
 3. Choose **+** for each additional workspace. In the default **One shared monitor** layout, adding workspaces leaves the monitor count, resolution and positions unchanged.
 4. Choose **All Displays** for a live grid. Select a preview to focus that display in the viewer, or use **Switch Display**. Closing the viewer with **⌘W** keeps the monitor connected.
 5. To share an existing window, choose **Move Window** on the target display. You can also choose **Open App** on an empty display or drop a local `.app` onto the viewer. These actions pause the agent on the selected display. Choose **Return to Agent** to resume.
-6. **Take Control** pauses access to the selected display. Click an accessible button or text field in the viewer. To use the physical mouse and keyboard directly, choose **Move Window → Bring back to this Mac**.
+6. **Take Control** pauses access to the selected display. Click an accessible button or text field in the viewer. In Electron apps such as Obsidian, the first click can take a couple of seconds while the app exposes its controls. To use the physical mouse and keyboard directly, choose **Move Window → Bring back to this Mac**.
 7. Move windows out of a workspace before choosing **More → Disconnect Display N**. The shared monitor stays connected until you disconnect the last workspace or quit MoreScreens. Use **⌘W** between tasks to avoid reconnecting.
 
 ### Display layout

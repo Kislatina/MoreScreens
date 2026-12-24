@@ -148,24 +148,39 @@ struct MacWindow: Identifiable {
         throw Failure("This control is outside the selected window.")
     }
 
-    func editableField(_ point: CGPoint, display: CGRect) throws -> AXUIElement? {
-        let item = try target(at: point, display: display)
-        guard
-            [kAXTextAreaRole, kAXTextFieldRole, kAXComboBoxRole].contains(
-                item.get(kAXRoleAttribute) as? String ?? "")
-        else { return nil }
-        guard item.get(kAXSubroleAttribute) as? String != kAXSecureTextFieldSubrole else {
-            throw Failure("Use Move Window to bring the window back to this Mac for private input.")
+    @MainActor
+    func viewerClick(
+        at point: CGPoint, display: CGRect, accessibility: ManualAccessibility, validate: () throws -> Void
+    ) async throws -> AXUIElement? {
+        let (item, role) = try await accessibility.resolve(pid) {
+            try validate()
+            let hit = try target(at: point, display: display)
+            return (hit, hit.get(kAXRoleAttribute) as? String)
         }
-        return item
+        if [kAXTextAreaRole, kAXTextFieldRole, kAXComboBoxRole].contains(role ?? "") {
+            guard item.get(kAXSubroleAttribute) as? String != kAXSecureTextFieldSubrole else {
+                throw Failure("Use Move Window to bring the window back to this Mac for private input.")
+            }
+            return item
+        }
+        try perform(kAXPressAction, on: item, at: point, display: display, text: nil, validate: validate)
+        return nil
     }
 
     func act(
         at point: CGPoint, display: CGRect, text: String? = nil, action: String, expected: AXUIElement?,
         validate: () throws -> Void
     ) throws {
-        var item = try target(at: point, display: display)
+        let item = try target(at: point, display: display)
         if let expected, !CFEqual(expected, item) { throw Failure("The selected text field changed.") }
+        try perform(action, on: item, at: point, display: display, text: text, validate: validate)
+    }
+
+    private func perform(
+        _ action: String, on target: AXUIElement, at point: CGPoint, display: CGRect, text: String?,
+        validate: () throws -> Void
+    ) throws {
+        var item = target
         func checkTarget() throws {
             guard let area = item.frame, display.contains(area), area.contains(point),
                 item.get(kAXEnabledAttribute) as? Bool != false

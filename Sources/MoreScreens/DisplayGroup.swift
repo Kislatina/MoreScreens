@@ -23,6 +23,7 @@ final class DisplayGroup {
     private(set) var generation: UInt64 = 0
     private(set) var accessibility = AXIsProcessTrusted()
     private(set) var capture = CGPreflightScreenCaptureAccess()
+    let manualAccessibility = ManualAccessibility()
     @ObservationIgnored var launching = Set<String>()
     @ObservationIgnored private var layout: HostLayout?
     @ObservationIgnored private var boundary: PointerBoundary?

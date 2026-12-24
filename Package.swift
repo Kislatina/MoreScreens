@@ -20,6 +20,7 @@ let package = Package(
         ),
         .executableTarget(name: "ScreenMCP", dependencies: ["ScreenCore"]),
         .testTarget(name: "ScreenCoreTests", dependencies: ["ScreenCore"]),
+        .testTarget(name: "MoreScreensTests", dependencies: ["MoreScreens"]),
     ],
     swiftLanguageModes: [.v5]
 )

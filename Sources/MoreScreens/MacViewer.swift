@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 
 struct MacViewer: View {
     let mac: MacDisplay
+    @State private var pendingClick: CGPoint?
     @State private var editPoint: CGPoint?
     @State private var field: AXUIElement?
     @State private var input = ""
@@ -160,16 +161,28 @@ struct MacViewer: View {
             .contentShape(Rectangle())
             .onTapGesture { location in
                 guard mac.session.control.owner == .human, mac.image != nil else { return }
-                let point = CGPoint(x: location.x / scale, y: location.y / scale)
+                pendingClick = CGPoint(x: location.x / scale, y: location.y / scale)
+            }
+            .task(id: pendingClick) {
+                guard let point = pendingClick else { return }
+                defer { if !Task.isCancelled { pendingClick = nil } }
                 do {
-                    if let target = try mac.editableField(point) {
+                    if let target = try await mac.viewerClick(point) {
                         input = ""
                         field = target
                         editPoint = point
-                    } else {
-                        try mac.action(point)
                     }
+                } catch is CancellationError {
+                    return
                 } catch { mac.session.error = error.localizedDescription }
+            }
+            .onDisappear { pendingClick = nil }
+            .onChange(of: mac.session.control.revision) { pendingClick = nil }
+            .overlay(alignment: .bottomTrailing) {
+                if pendingClick != nil {
+                    ProgressView().controlSize(.small).padding(8).glassEffect().padding(10)
+                        .accessibilityLabel("Waiting for app controls").allowsHitTesting(false)
+                }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }.padding([.horizontal, .bottom], 12)

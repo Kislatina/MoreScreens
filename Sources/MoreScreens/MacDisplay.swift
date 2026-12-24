@@ -72,6 +72,7 @@ final class MacDisplay {
             try fresh.move(to: CGDisplayBounds(CGMainDisplayID()))
         } else {
             try fresh.move(to: rect)
+            group.manualAccessibility.prepare(fresh.pid)
         }
     }
 
@@ -157,7 +158,10 @@ final class MacDisplay {
         }
         try session.check(revision)
         try requireBackground(app.processIdentifier)
-        if windows().contains(where: { $0.pid == app.processIdentifier }) { return }
+        if windows().contains(where: { $0.pid == app.processIdentifier }) {
+            group.manualAccessibility.prepare(app.processIdentifier)
+            return
+        }
         if let lastFailure { throw lastFailure }
         throw Failure("The app did not create a movable window. It may still be running.")
     }
@@ -242,20 +246,36 @@ final class MacDisplay {
         }
     }
 
-    func editableField(_ p: CGPoint) throws -> AXUIElement? {
-        let rect = try bounds()
-        let global = CGPoint(x: rect.minX + p.x, y: rect.minY + p.y)
-        return try windows().first(where: { $0.frame.contains(global) })?.editableField(global, display: rect)
-    }
-
-    func action(_ point: CGPoint, text: String? = nil, action: String = kAXPressAction, expected: AXUIElement? = nil)
-        throws
-    {
+    private func target(at point: CGPoint) throws -> (CGRect, CGPoint, MacWindow) {
         let rect = try bounds()
         let global = CGPoint(x: rect.minX + point.x, y: rect.minY + point.y)
         guard let window = windows().first(where: { $0.frame.contains(global) }) else {
             throw Failure("Select a control inside a window on Mac Display.")
         }
+        return (rect, global, window)
+    }
+
+    func viewerClick(_ point: CGPoint) async throws -> AXUIElement? {
+        guard session.control.owner == .human, image != nil else { throw CancellationError() }
+        let revision = session.control.revision
+        let generation = group.generation
+        let (rect, global, window) = try target(at: point)
+        let field = try await window.viewerClick(
+            at: global, display: rect, accessibility: group.manualAccessibility
+        ) {
+            try Task.checkCancellation()
+            guard self.session.control.revision == revision, self.group.generation == generation,
+                self.group.current === self, !self.group.overview, self.image != nil, try self.bounds() == rect
+            else { throw CancellationError() }
+        }
+        if field == nil { pointer = point }
+        return field
+    }
+
+    func action(_ point: CGPoint, text: String? = nil, action: String = kAXPressAction, expected: AXUIElement? = nil)
+        throws
+    {
+        let (rect, global, window) = try target(at: point)
         try requireBackground(window.pid)
         try window.act(at: global, display: rect, text: text, action: action, expected: expected) {
             guard try self.bounds() == rect else { throw Failure("The display changed.") }
