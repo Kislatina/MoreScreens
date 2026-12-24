@@ -177,3 +177,7 @@ Both checks sample the foreground process, pointer position, primary display and
 | `Sources/ScreenCore` | Tool contracts, control state, window geometry, and Unix socket framing |
 | `Tests/ScreenCoreTests` | Validation, ownership, hit testing, and transport tests |
 | `scripts` | Signing, icon generation, and end-to-end checks |
+
+## License
+
+The [MIT License](LICENSE) covers MoreScreens. Chrome and Chromium belong to their respective owners. MoreScreens is an independent project.
