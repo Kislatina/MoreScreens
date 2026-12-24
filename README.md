@@ -4,6 +4,14 @@
 
 MoreScreens lets agents use native Mac apps in up to eight 1440 × 900 workspaces in your existing macOS session. By default, one extended virtual monitor holds all eight workspaces. Each has a stable display number, live preview and control state.
 
+## Install on macOS 26 or later
+
+[Download the universal DMG](https://api.justmore.space/download/MoreScreens.dmg) for Apple silicon or Intel. Open it, drag **MoreScreens** into Applications, eject the disk image and open the installed copy. Grant the permissions described below to use the display.
+
+This build is ad hoc signed and has no Apple notarization. If macOS cannot verify the developer, [review Apple's guidance](https://support.apple.com/en-us/102445). Only if you trust the download, choose **System Settings → Privacy & Security → Open Anyway** after the first launch attempt. [Check the SHA-256 digest](https://api.justmore.space/download/MoreScreens.dmg.sha256) before installing.
+
+While running, the app checks `api.justmore.space` every two hours. Sparkle verifies the signed feed and download, stages the update and installs it at normal quit. Use **Update…** to review and restart sooner, or **Settings → Software Updates** to change the defaults or check manually. Update checks do not include account details or screen contents.
+
 ## Use the displays
 
 1. Open MoreScreens. Allow **Accessibility** for window placement, controls and pointer protection, and **Screen Recording** for previews and screenshots. If macOS requests a restart, use **More → Quit MoreScreens** and reopen the installed app.

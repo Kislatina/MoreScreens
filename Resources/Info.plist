@@ -15,4 +15,14 @@
     <key>NSHighResolutionCapable</key><true/>
     <key>NSSupportsAutomaticTermination</key><false/>
     <key>NSSupportsSuddenTermination</key><false/>
+    <key>SUFeedURL</key><string>https://api.justmore.space/v1/morescreens/appcast.xml</string>
+    <key>SUPublicEDKey</key><string>B57Rkg9W2Zcf0fTUhxaogR8E9DupSDAeIVCgTr/5DQU=</string>
+    <key>SUEnableAutomaticChecks</key><true/>
+    <key>SUScheduledCheckInterval</key><integer>7200</integer>
+    <key>SUScheduledImpatientCheckInterval</key><integer>7200</integer>
+    <key>SUAutomaticallyUpdate</key><true/>
+    <key>SUVerifyUpdateBeforeExtraction</key><true/>
+    <key>SURequireSignedFeed</key><true/>
+    <key>SURequireFeedBundleIdentifier</key><true/>
+    <key>SUAllowsPackageUpdates</key><false/>
 </dict></plist>

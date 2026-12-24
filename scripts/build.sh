@@ -7,8 +7,10 @@ case "$mode" in
   debug) product=MoreScreensPreview ;;
   *) echo "Use scripts/build.sh [release|debug]" >&2; exit 64 ;;
 esac
-swift build -c "$mode"
-bin="$(swift build -c "$mode" --show-bin-path)"
+args=(-c "$mode")
+if [[ "${UNIVERSAL:-0}" == 1 ]]; then args+=(--arch arm64 --arch x86_64); fi
+swift build "${args[@]}"
+bin="$(swift build "${args[@]}" --show-bin-path)"
 app="$PWD/dist/$product.app"
 mkdir -p "$app/Contents/"{MacOS,Helpers,Resources,Library/LaunchAgents}
 cp Resources/Info.plist "$app/Contents/"
@@ -26,8 +28,20 @@ if [[ -f scripts/icon.swift ]]; then
 fi
 cp "$bin/MoreScreens" "$app/Contents/MacOS/"
 cp "$bin/morescreens-mcp" "$app/Contents/Helpers/"
+framework="$app/Contents/Frameworks/Sparkle.framework"
+rm -rf "$framework"
+ditto "$bin/Sparkle.framework" "$framework"
+cp .build/artifacts/sparkle/Sparkle/LICENSE "$app/Contents/Resources/Sparkle-LICENSE.txt"
 identity="${SIGN_IDENTITY:--}"
+sign=(--force --sign "$identity")
+if [[ "$identity" != "-" ]]; then
+  sign+=(--options runtime)
+  version="$framework/Versions/Current"
+  for component in "$version"/XPCServices/*.xpc "$version/Autoupdate" "$version/Updater.app" "$framework"; do
+    codesign "${sign[@]}" "$component"
+  done
+fi
 codesign --force --options runtime --sign "$identity" "$app/Contents/Helpers/morescreens-mcp"
-codesign --force --options runtime --sign "$identity" "$app"
+codesign "${sign[@]}" "$app"
 codesign --verify --deep --strict "$app"
 printf '%s\n' "$app"

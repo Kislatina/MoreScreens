@@ -127,6 +127,7 @@ struct Preferences: View {
                     )
                     if !service.group.canChangeMode { Text("Disconnect all displays to change this setting.") }
                 }
+                if AppUpdates.shared.enabled { UpdateSettings() }
                 Section("On this Mac") {
                     LabeledContent("MCP service", value: service.connected ? "Running" : "Unavailable")
                     LabeledContent("Connected displays", value: String(service.group.connectedNumbers.count))
@@ -135,7 +136,7 @@ struct Preferences: View {
             }
             .formStyle(.grouped)
         }
-        .frame(width: 460, height: 530)
+        .frame(width: 460, height: 660)
         .task { await service.permissions() }
         .onChange(of: state) { Task { await service.permissions() } }
     }

@@ -46,6 +46,9 @@ struct Viewer: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if !group.overview, let message = session.control.message { helpBanner(message) }
         }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            UpdateBanner().padding(.horizontal, 12)
+        }
         .navigationTitle("MoreScreens")
         .navigationSubtitle(group.overview ? "All Displays" : "\(mac.session.name) · \(mac.status)")
         .toolbar { controls }
