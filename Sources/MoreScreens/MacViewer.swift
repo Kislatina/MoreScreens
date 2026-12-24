@@ -12,9 +12,11 @@ struct MacViewer: View {
     var body: some View {
         Group {
             if mac.connected {
-                viewer
-                    .task { await mac.watch() }
-                    .onDisappear { mac.image = nil }
+                ZStack {
+                    if mac.waitingForWindow { setup } else { viewer }
+                }
+                .task { await mac.watch() }
+                .onDisappear { mac.image = nil }
             } else {
                 setup
                     .task {
@@ -46,26 +48,68 @@ struct MacViewer: View {
         }
     }
 
+    private var instructions: String {
+        if mac.connected {
+            if mac.session.control.owner != .agent { return "Agent paused. Open an app or move a window here." }
+            return "Your agent can open Mac apps here.\nTo share an existing window, choose Move Window."
+        }
+        if !mac.accessibility || !mac.capture {
+            return "Allow window control and screen recording\nto use virtual displays."
+        }
+        if mac.group.mode == .shared {
+            if !mac.group.connectedNumbers.isEmpty {
+                return "Add this workspace to the connected monitor.\nYour Mac’s display layout stays the same."
+            }
+            return
+                "Connecting one virtual monitor may briefly refresh your screen.\nUse + for up to eight workspaces without reconnecting."
+        }
+        if mac.number != 1 {
+            return "Connect this display to use it with your agent.\nmacOS may briefly resize your main screen."
+        }
+        if !mac.autoConnect {
+            return "Automatic connection is off.\nConnect this display to enable it again."
+        }
+        return "The display connects when your agent opens a Mac app.\nConnect now to move a window yourself."
+    }
+
     var setup: some View {
         ZStack {
             Wallpaper().ignoresSafeArea()
             VStack(spacing: 14) {
-                Image(systemName: "display.2").font(.system(size: 54, weight: .light)).symbolRenderingMode(
-                    .hierarchical
-                )
-                .accessibilityHidden(true).padding(.bottom, 5)
-                Text("Second display").font(.system(size: 30, weight: .semibold))
-                Text("Run Mac apps on a separate monitor.\nBoth displays share your Mac’s keyboard focus.")
+                Image(systemName: mac.connected ? "display" : "display.2")
+                    .font(.system(size: 54, weight: .light))
+                    .symbolRenderingMode(.hierarchical)
+                    .overlay(alignment: .bottomTrailing) {
+                        if mac.connected {
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.system(size: 24, weight: .medium))
+                                .symbolRenderingMode(.palette)
+                                .foregroundStyle(.white, Color(red: 0.03, green: 0.37, blue: 0.32))
+                                .offset(x: 7, y: 1)
+                        }
+                    }
+                    .accessibilityHidden(true).padding(.bottom, 5)
+                Text(mac.connected ? "\(mac.session.name) connected" : "Virtual display")
+                    .font(.system(size: 30, weight: .semibold))
+                Text(instructions)
                     .multilineTextAlignment(.center).font(.system(size: 15))
-                if mac.connecting {
+                if mac.connected {
+                    Button("Open App…", systemImage: "macwindow.badge.plus") { mac.chooseApp() }
+                        .buttonStyle(.glassProminent).tint(Color(red: 0.03, green: 0.37, blue: 0.32))
+                        .controlSize(.large).padding(.top, 8)
+                } else if mac.connecting {
                     ProgressView("Connecting display…").padding(.top, 8)
                 } else if mac.accessibility && mac.capture {
                     Button("Connect Display", systemImage: "display") {
                         Task {
-                            do { try await mac.connect() } catch { mac.session.error = error.localizedDescription }
+                            do { try await mac.connect(fromViewer: true) } catch {
+                                mac.session.error = error.localizedDescription
+                            }
                         }
-                    }.buttonStyle(.glassProminent).tint(Color(red: 0.03, green: 0.37, blue: 0.32))
-                        .controlSize(.large).padding(.top, 8)
+                    }.accessibilityLabel("Connect Display").buttonStyle(.glassProminent).tint(
+                        Color(red: 0.03, green: 0.37, blue: 0.32)
+                    )
+                    .controlSize(.large).padding(.top, 8)
                 } else {
                     HStack {
                         if !mac.accessibility {
@@ -95,7 +139,7 @@ struct MacViewer: View {
 
     var viewer: some View {
         GeometryReader { proxy in
-            let scale = min(proxy.size.width / 1440, proxy.size.height / 900)
+            let scale = min(proxy.size.width / Screen.size.width, proxy.size.height / Screen.size.height)
             ZStack(alignment: .topLeading) {
                 if let image = mac.image {
                     Image(image, scale: 1, label: Text("Live Mac Display")).resizable()
@@ -111,7 +155,7 @@ struct MacViewer: View {
                     ProgressView("Connecting to Mac Display…").frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
-            .frame(width: 1440 * scale, height: 900 * scale)
+            .frame(width: Screen.size.width * scale, height: Screen.size.height * scale)
             .clipShape(.rect(cornerRadius: 12))
             .contentShape(Rectangle())
             .onTapGesture { location in
@@ -147,13 +191,9 @@ struct WindowPicker: View {
         }.accessibilityLabel("Move Window").labelStyle(.titleAndIcon).disabled(!mac.connected)
             .popover(isPresented: $showing) {
                 VStack(alignment: .leading, spacing: 8) {
-                    Button("Open App…", systemImage: "app.badge.plus") {
+                    Button("Open App…", systemImage: "macwindow.badge.plus") {
                         showing = false
-                        let panel = NSOpenPanel()
-                        panel.allowedContentTypes = [.applicationBundle]
-                        panel.directoryURL = URL(fileURLWithPath: "/Applications")
-                        panel.canChooseDirectories = false
-                        panel.begin { if $0 == .OK, let url = panel.url { mac.launchForUser(url) } }
+                        mac.chooseApp()
                     }.buttonStyle(.glass)
                     List {
                         if !shared.isEmpty {
@@ -161,7 +201,7 @@ struct WindowPicker: View {
                                 ForEach(shared) { window in row(window, back: true) }
                             }
                         }
-                        Section("Move to Mac Display") {
+                        Section("Move to \(mac.session.name)") {
                             if available.isEmpty { Text("No movable windows").foregroundStyle(.secondary) }
                             ForEach(available) { window in row(window, back: false) }
                         }
@@ -192,5 +232,15 @@ struct WindowPicker: View {
             }.contentShape(Rectangle())
         }.buttonStyle(.plain)
             .accessibilityLabel((back ? "Bring back " : "Move ") + window.app + " " + window.title)
+    }
+}
+
+extension MacDisplay {
+    fileprivate func chooseApp() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.applicationBundle]
+        panel.directoryURL = URL(fileURLWithPath: "/Applications")
+        panel.canChooseDirectories = false
+        panel.begin { if $0 == .OK, let url = panel.url { self.launchForUser(url) } }
     }
 }

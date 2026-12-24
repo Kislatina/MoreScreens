@@ -3,20 +3,40 @@ import ScreenCore
 import SwiftUI
 import UserNotifications
 
-extension Notification.Name {
-    static let openScreenLink = Notification.Name("OpenScreenLink")
-}
-
 final class ViewerWindow: NSWindow {
+    // WindowServer can demote an accessory window when it adds a monitor.
+    // Only guard an explicit user connection. An MCP launch must never raise the viewer.
+    func prepareForDisplayChange() async throws {
+        guard isKeyWindow, NSApp.isActive, level == .normal else { return }
+        let start = ProcessInfo.processInfo.systemUptime
+        level = .floating
+        Task { @MainActor [weak self] in
+            // Let AppKit finish processing the display and activation notifications.
+            try? await Task.sleep(for: .milliseconds(750))
+            guard let self else { return }
+            self.level = .normal
+            guard self.isVisible, !self.isMiniaturized, !NSApp.isHidden, !NSApp.isActive else { return }
+            let elapsed = ProcessInfo.processInfo.systemUptime - start
+            // A subsequent click or keyboard switch takes priority.
+            guard
+                ![CGEventType.leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown].contains(where: {
+                    CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0) < elapsed
+                })
+            else { return }
+            self.makeKeyAndOrderFront(nil)
+            self.orderFrontRegardless()
+            NSApp.activate()
+        }
+        // Commit the window level before synchronous display configuration blocks AppKit.
+        try await Task.sleep(for: .milliseconds(32))
+    }
+
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         guard event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command else {
             return super.performKeyEquivalent(with: event)
         }
-        switch event.charactersIgnoringModifiers {
-        case "w": performClose(nil)
-        case "l": NotificationCenter.default.post(name: .openScreenLink, object: nil)
-        default: return super.performKeyEquivalent(with: event)
-        }
+        guard event.charactersIgnoringModifiers == "w" else { return super.performKeyEquivalent(with: event) }
+        performClose(nil)
         return true
     }
 }
@@ -51,11 +71,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
             name: NSApplication.didChangeScreenParametersNotification, object: nil)
         let event = NSAppleEventManager.shared().currentAppleEvent
         let login = event?.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
-        if !login && !CommandLine.arguments.contains("--background") { show() }
+        if !login && !CommandLine.arguments.contains("--background") {
+            Task { @MainActor in self.show() }
+        }
     }
 
     @objc private func layoutChanged() {
-        service.mac.validateLayout()
+        service.group.validate()
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -65,11 +87,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
 
     func show() {
         if window == nil {
-            if let paused = ([service.mac.session] + service.screens).first(where: { $0.control.owner == .waiting }),
-                service.current.control.owner != .waiting
-            {
-                service.current = paused
-            }
             let view = Viewer(service: service)
             let controller = NSHostingController(rootView: view)
             let panel = ViewerWindow(contentViewController: controller)
@@ -86,18 +103,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
         }
         if window?.isMiniaturized == true { window?.deminiaturize(nil) }
         window?.makeKeyAndOrderFront(nil)
+        if !NSApp.isActive { window?.orderFrontRegardless() }
         NSApp.activate()
         Task {
             await service.permissions()
         }
     }
 
-    func windowDidChangeOcclusionState(_ notification: Notification) {
-        service.current.monitoring = window?.occlusionState.contains(.visible) == true
-    }
-
     func windowWillClose(_ notification: Notification) {
-        for screen in [service.mac.session] + service.screens { screen.monitoring = false }
         window?.contentViewController = nil
         window = nil
         // An accessory app can otherwise remain the keyboard owner with no UI.
@@ -107,8 +120,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     func applicationWillTerminate(_ notification: Notification) {
-        service.mac.disconnect(disableAutoConnect: false)
-        for screen in service.screens { screen.browser?.closeBrowser() }
+        service.group.shutdown()
     }
 
     nonisolated func userNotificationCenter(
@@ -121,10 +133,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
         _ center: UNUserNotificationCenter,
         didReceive response: UNNotificationResponse
     ) async {
-        let name = response.notification.request.identifier
+        let id = response.notification.request.identifier
         await MainActor.run {
-            if let screen = ([service.mac.session] + service.screens).first(where: { $0.name == name }) {
-                service.current = screen
+            if let screen = service.group.screens.first(where: { $0.session.name == id }) {
+                service.group.select(screen)
             }
             show()
         }

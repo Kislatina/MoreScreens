@@ -4,7 +4,6 @@ import SwiftUI
 
 struct Connection: View {
     let service: Service
-    let name: String
     @Environment(\.dismiss) var dismiss
     @State private var copied = false
     @State private var format = 0
@@ -13,10 +12,10 @@ struct Connection: View {
         let path = Bundle.main.bundleURL.appending(path: "Contents/Helpers/morescreens-mcp").path
         if format == 0 {
             let quoted = path.replacingOccurrences(of: "'", with: "'\\''")
-            return "codex mcp add morescreens-\(name.lowercased()) -- '\(quoted)' --screen \(name)"
+            return "codex mcp add morescreens-main -- '\(quoted)'"
         }
-        let entry: Object = ["command": path, "args": ["--screen", name]]
-        let json = ["mcpServers": ["morescreens-\(name.lowercased())": entry]]
+        let entry: Object = ["command": path]
+        let json = ["mcpServers": ["morescreens-main": entry]]
         let data = try? JSONSerialization.data(
             withJSONObject: json, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
         return String(decoding: data ?? Data(), as: UTF8.self)
@@ -24,7 +23,7 @@ struct Connection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("Connect to \(name)").font(.title2.weight(.semibold))
+            Text("Connect Agent").font(.title2.weight(.semibold))
             Picker("Client", selection: $format) {
                 Text("Codex CLI").tag(0)
                 Text("MCP JSON").tag(1)
@@ -41,7 +40,7 @@ struct Connection: View {
                 .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
                 .padding(14).background(.quaternary, in: .rect(cornerRadius: 12))
             Text(
-                "Clients can access this browser and the shared Mac display under agent control. Only connect trusted clients."
+                "To target this display, pass display = \(service.mac.number) on each tool call. Connected clients can select other displays too. Only connect trusted clients."
             )
             .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if service.notifications == .notDetermined {
@@ -106,65 +105,38 @@ struct Preferences: View {
                     }
                 } footer: {
                     Text(
-                        "Closing the viewer leaves your screens running. Reopen MoreScreens from Applications or Spotlight."
+                        "Closing the viewer keeps your displays connected. Reopen MoreScreens from Applications or Spotlight."
                     )
+                }
+                Section {
+                    Picker(
+                        "Display layout",
+                        selection: Binding(
+                            get: { service.group.mode }, set: { service.group.chooseLayout($0) }
+                        )
+                    ) {
+                        Text("One shared monitor").tag(DisplayLayout.shared)
+                        Text("Separate monitors").tag(DisplayLayout.separate)
+                    }
+                    .disabled(!service.group.canChangeMode)
+                } footer: {
+                    Text(
+                        service.group.mode == .shared
+                            ? "Connect once in the viewer. Adding another workspace leaves the Mac’s display layout unchanged."
+                            : "Each display connects a new monitor. macOS may briefly resize or flash the main screen."
+                    )
+                    if !service.group.canChangeMode { Text("Disconnect all displays to change this setting.") }
                 }
                 Section("On this Mac") {
                     LabeledContent("MCP service", value: service.connected ? "Running" : "Unavailable")
-                    LabeledContent(
-                        "Browser", value: ChromePipe.executable == nil ? "Install Chrome or Chromium" : "Available")
-                    LabeledContent("Screen size", value: "1440 × 900")
+                    LabeledContent("Connected displays", value: String(service.group.connectedNumbers.count))
+                    LabeledContent("Resolution", value: "\(Screen.width) × \(Screen.height)")
                 }
             }
             .formStyle(.grouped)
         }
-        .frame(width: 450, height: 396)
+        .frame(width: 460, height: 530)
         .task { await service.permissions() }
         .onChange(of: state) { Task { await service.permissions() } }
-    }
-}
-
-struct EntrySheet: View {
-    let isName: Bool
-    let submit: (String) -> Void
-    @State private var text = ""
-    @Environment(\.dismiss) var dismiss
-    @FocusState private var focused: Bool
-    var value: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
-    var normalized: String {
-        if isName || value.contains("://") { return value }
-        if value.hasPrefix("localhost") || value.hasPrefix("127.0.0.1") { return "http://" + value }
-        return "https://" + value
-    }
-    var valid: Bool { isName ? Screen.validName(value) : !value.isEmpty && (try? Screen.webURL(normalized)) != nil }
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text(isName ? "New Screen" : "Open Link").font(.title2.weight(.semibold))
-            TextField(isName ? "Screen name" : "Web address", text: $text)
-                .textFieldStyle(.roundedBorder).controlSize(.large).focused($focused)
-            if !value.isEmpty && !valid {
-                Text(
-                    isName
-                        ? "Start with a letter or digit. Use up to 32 letters, digits, hyphens or underscores."
-                        : "Enter a valid HTTP or HTTPS address."
-                ).foregroundStyle(.red)
-            } else {
-                Text(
-                    isName
-                        ? "Each screen has a separate browser profile."
-                        : "You’ll take control. Return the screen when it’s ready for your agent."
-                )
-                .foregroundStyle(.secondary)
-            }
-            HStack {
-                Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button(isName ? "Create" : "Open") {
-                    submit(normalized)
-                    dismiss()
-                }
-                .keyboardShortcut(.defaultAction).disabled(!valid)
-            }
-        }.padding(24).frame(width: 410).onAppear { focused = true }
     }
 }

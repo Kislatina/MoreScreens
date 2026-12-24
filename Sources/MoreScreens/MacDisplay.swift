@@ -4,110 +4,58 @@ import ScreenCore
 
 @Observable @MainActor
 final class MacDisplay {
-    let session = Desktop("Mac Display")
-    private var monitor: VirtualMonitor?
-    private var boundary: PointerBoundary?
-    private var layout: HostLayout?
+    let number: Int
+    let session: DisplaySession
+    unowned let group: DisplayGroup
     private var filter: SCContentFilter?
+    private var filterGeneration: UInt64?
     private(set) var connecting = false
-    @ObservationIgnored private var healthCheck: Task<Void, Never>?
+    private(set) var waitingForWindow = false
     private(set) var captureError: String?
     var image: CGImage?
     var pointer: CGPoint?
-    var accessibility = AXIsProcessTrusted()
-    var capture = CGPreflightScreenCaptureAccess()
-    var connected: Bool { monitor != nil }
-    private var autoConnect: Bool { (UserDefaults.standard.object(forKey: "nativeEnabled") as? Bool) != false }
+    var accessibility: Bool { group.accessibility }
+    var capture: Bool { group.capture }
+    var connected: Bool { group.deviceID(number) != nil }
+    var autoConnect: Bool {
+        group.mode == .separate && number == 1 && (connected || group.connectedNumbers.isEmpty)
+            && (UserDefaults.standard.object(forKey: "nativeEnabled") as? Bool) != false
+    }
+
+    init(number: Int, group: DisplayGroup) {
+        self.number = number
+        self.group = group
+        self.session = DisplaySession(number: number)
+    }
+
     var status: String {
-        if session.control.owner != .agent { return session.status }
+        if session.control.owner == .waiting { return "Needs help" }
+        if session.control.owner == .human { return connected ? "Your control" : "Paused" }
         if connecting { return "Connecting" }
         if !connected { return "Disconnected" }
         return session.busy ? "Working" : "Agent control"
     }
 
-    func permissions() {
-        accessibility = AXIsProcessTrusted()
-        capture = CGPreflightScreenCaptureAccess()
-    }
+    func permissions() { group.permissions() }
 
-    func connect() async throws {
-        if connected {
-            _ = try bounds()
-            return
-        }
-        guard !connecting else { throw Failure("Mac Display is connecting. Check mac_status.") }
+    func connect(fromViewer: Bool) async throws {
+        guard !connecting else { throw Failure("Display is connecting. Check mac_status.") }
         connecting = true
         defer { connecting = false }
-        permissions()
-        guard accessibility && capture else {
-            throw Failure("Allow Accessibility and Screen Recording for MoreScreens, then reopen the app.")
-        }
-        let revision = session.control.revision
-        let host = try HostLayout()
-        let display = try VirtualMonitor()
-        // The unmirroring transaction can race WindowServer's first mode switch.
-        // Retry on this same device only. Never change the set of host displays.
-        for attempt in 0..<8 {
-            try session.check(revision)
-            do {
-                try host.extend(display)
-                if host.valid(display) { break }
-            } catch { if attempt == 7 { throw error } }
-            try await Task.sleep(for: .milliseconds(90))
-        }
-        try session.check(revision)
-        guard let rect = display.bounds, host.valid(display) else {
-            throw Failure("The display is mirrored or the host layout changed. Reconnect in extended mode.")
-        }
-        let guardrail = try PointerBoundary(rect: rect, layout: host)
-        guard guardrail.active, host.valid(display) else { throw Failure("Could not protect this display layout.") }
-        layout = host
-        boundary = guardrail
-        monitor = display
-        UserDefaults.standard.set(true, forKey: "nativeEnabled")
-        healthCheck = Task { [weak self] in
-            while !Task.isCancelled {
-                do { try await Task.sleep(for: .seconds(1)) } catch { return }
-                guard let self, self.connected else { return }
-                self.permissions()
-                self.validateLayout()
-            }
-        }
+        try await group.attach(self, fromViewer: fromViewer)
     }
 
-    func disconnect(disableAutoConnect: Bool = true) {
-        if disableAutoConnect { UserDefaults.standard.set(false, forKey: "nativeEnabled") }
+    func reset() {
         session.control.invalidate()
         session.cancelObservation?()
-        healthCheck?.cancel()
-        healthCheck = nil
-        boundary?.stop()
-        boundary = nil
-        monitor = nil
         filter = nil
-        layout = nil
         image = nil
         pointer = nil
+        waitingForWindow = false
         captureError = nil
     }
 
-    func validateLayout() {
-        guard connected else { return }
-        if (try? bounds()) == nil {
-            disconnect()
-            session.error =
-                "Display layout, permissions or pointer protection changed. Check Settings and reconnect Mac Display."
-        }
-    }
-
-    private func bounds() throws -> CGRect {
-        guard accessibility, capture, let monitor, let rect = monitor.bounds, layout?.valid(monitor) == true,
-            boundary?.active == true, boundary?.rect == rect
-        else {
-            throw Failure("Mac Display is unavailable. Open MoreScreens and check the connection.")
-        }
-        return rect
-    }
+    private func bounds() throws -> CGRect { try group.bounds(number) }
 
     func windows() -> [MacWindow] {
         guard let rect = try? bounds() else { return [] }
@@ -139,8 +87,8 @@ final class MacDisplay {
         }
     }
 
-    func open(_ input: String, revision: UInt64) async throws {
-        _ = try bounds()
+    private func open(_ input: String, revision: UInt64) async throws {
+        try session.check(revision)
         let workspace = NSWorkspace.shared
         let url: URL?
         if input.hasPrefix("/") {
@@ -153,6 +101,8 @@ final class MacDisplay {
         else {
             throw Failure("Use an installed app bundle ID or the full path of a local .app.")
         }
+        guard group.launching.insert(identifier).inserted else { throw Failure("This app is already opening.") }
+        defer { group.launching.remove(identifier) }
         let running = NSRunningApplication.runningApplications(withBundleIdentifier: identifier)
         if !running.isEmpty {
             if windows().contains(where: { window in running.contains(where: { $0.processIdentifier == window.pid }) }
@@ -162,6 +112,22 @@ final class MacDisplay {
             throw Failure(
                 "This app is already running on your Mac. Use Move Window in MoreScreens to share one of its windows."
             )
+        }
+        // Avoid attaching a display for an invalid target or taking an existing window.
+        if !connected {
+            // Shared mode reserves the initial display change for the explicit
+            // Connect Display button, including when a file is dropped.
+            guard group.mode != .shared || !group.connectedNumbers.isEmpty,
+                session.control.owner == .human || autoConnect
+            else {
+                throw Failure("Connect this display in MoreScreens first.")
+            }
+            try await connect(fromViewer: session.control.owner == .human)
+        }
+        try session.check(revision)
+        _ = try bounds()
+        guard NSRunningApplication.runningApplications(withBundleIdentifier: identifier).isEmpty else {
+            throw Failure("The app started during connection. Use Move Window to share it.")
         }
         let config = NSWorkspace.OpenConfiguration()
         config.activates = false
@@ -204,55 +170,75 @@ final class MacDisplay {
 
     private func frame(forAgent ticket: UInt64? = nil) async throws -> CGImage {
         let rect = try bounds()
-        guard let id = monitor?.id else { throw Failure("Display disconnected.") }
-        let generation = boundary
-        if filter == nil {
+        guard let id = group.deviceID(number) else { throw Failure("Display disconnected.") }
+        let generation = group.generation
+        let source = try group.mode.sourceRect(for: number)
+        if filter == nil || filterGeneration != generation {
             let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
-            guard boundary === generation, try bounds() == rect,
-                let display = content.displays.first(where: { $0.displayID == id })
+            guard group.generation == generation, try bounds() == rect,
+                let display = content.displays.first(where: { $0.displayID == id }),
+                CGSize(width: display.width, height: display.height) == group.mode.monitorSize
             else {
-                throw Failure("The second display is not available for recording yet.")
+                throw Failure("The selected display is not available for recording yet.")
             }
             // The viewer's window picker may list windows from other displays.
             let viewer = content.applications.filter { $0.processID == getpid() }
             let scope = SCContentFilter(display: display, excludingApplications: viewer, exceptingWindows: [])
             scope.includeMenuBar = false
+            filterGeneration = generation
             filter = scope
         }
         if let ticket { try session.control.check(ticket) }
         guard let filter else { throw Failure("Display capture unavailable.") }
         let config = SCStreamConfiguration()
+        config.sourceRect = source
         config.width = Screen.width
         config.height = Screen.height
         config.showsCursor = false
         config.captureResolution = .nominal
         let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
-        guard boundary === generation, try bounds() == rect else { throw Failure("Display changed during capture.") }
+        guard group.generation == generation, try bounds() == rect, group.deviceID(number) == id,
+            image.width == Screen.width, image.height == Screen.height
+        else {
+            throw Failure("Display changed during capture.")
+        }
         return image
     }
 
-    func watch() async {
-        let generation = boundary
-        defer { if boundary === generation && !Task.isCancelled { image = nil } }
-        while !Task.isCancelled && connected && boundary === generation {
+    func watch(thumbnail: Bool = false) async {
+        while !Task.isCancelled && connected {
             do {
-                if session.monitoring
+                if !group.changing
                     && NSApp.windows.contains(where: { $0.isVisible && $0.occlusionState.contains(.visible) })
                 {
-                    let fresh = try await frame()
-                    if !Task.isCancelled {
-                        image = fresh
-                        captureError = nil
+                    let rect = try bounds()
+                    if !MacWindow.visible().contains(where: { rect.intersects($0.frame) }) {
+                        // An empty extended display may have no desktop background.
+                        // Leave MCP screenshots untouched and idle the live preview.
+                        if !waitingForWindow {
+                            waitingForWindow = true
+                            image = nil
+                            pointer = nil
+                            captureError = nil
+                        }
+                    } else {
+                        let fresh = try await frame()
+                        if !Task.isCancelled {
+                            image = fresh
+                            waitingForWindow = false
+                            captureError = nil
+                        }
                     }
                 }
             } catch {
-                if !Task.isCancelled && boundary === generation {
+                if !Task.isCancelled && !group.changing {
                     filter = nil
                     image = nil
+                    waitingForWindow = false
                     captureError = "Live view unavailable. Check Screen Recording in System Settings."
                 }
             }
-            try? await Task.sleep(for: .milliseconds(95))
+            try? await Task.sleep(for: .milliseconds(thumbnail ? 450 : (waitingForWindow ? 250 : 95)))
         }
     }
 
@@ -282,8 +268,10 @@ final class MacDisplay {
     func call(_ name: String, _ args: Object) async throws -> Object {
         if name == "mac_status" {
             permissions()
-            validateLayout()
+            group.validate()
             var status: Object = [
+                "display": number, "connectedDisplays": group.connectedNumbers, "displayLimit": Screen.slots.count,
+                "configuring": group.changing, "displayLayout": group.mode.rawValue,
                 "connected": connected, "connecting": connecting, "owner": session.control.owner.rawValue,
                 "busy": session.busy, "autoConnect": autoConnect,
                 "accessibility": accessibility, "screenRecording": capture, "width": Screen.width,
@@ -294,22 +282,27 @@ final class MacDisplay {
             }
             return try Reply.json(status)
         }
+        guard !group.changing else { throw Failure("Displays are being configured. Check mac_status.") }
         let ticket = session.control.revision
         guard session.control.owner == .agent else {
-            throw Failure("Mac Display is paused. Poll mac_status until the owner is agent.")
+            throw Failure("Display \(number) is paused. Poll mac_status until the owner is agent.")
         }
         guard !session.busy else { throw Failure("Mac Display is busy.") }
         session.busy = true
         defer { session.busy = false }
         if name == "mac_help" {
-            return try await session.requestHelp(args["message"] as! String, statusTool: "mac_status")
+            return try await session.requestHelp(args["message"] as! String)
         }
-        if !connected && name == "mac_open" && autoConnect { try await connect() }
+        if name == "mac_open" {
+            try await open(args["app"] as! String, revision: ticket)
+            try session.control.check(ticket)
+            let rect = try bounds()
+            return try Reply.json(["windows": windows().map { $0.info(in: rect) }])
+        }
         try session.control.check(ticket)
         let rect = try bounds()
         let point = CGPoint(x: args["x"] as? Int ?? 0, y: args["y"] as? Int ?? 0)
         switch name {
-        case "mac_open": try await open(args["app"] as! String, revision: ticket)
         case "mac_capture":
             try checkCaptureArea(rect)
             let shot = try await frame(forAgent: ticket)
@@ -371,8 +364,6 @@ extension MacDisplay {
         let revision = session.control.revision
         Task {
             do {
-                try await connect()
-                try session.check(revision)
                 try await open(url.path, revision: revision)
             } catch { session.error = error.localizedDescription }
         }

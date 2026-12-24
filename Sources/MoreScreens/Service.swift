@@ -5,69 +5,27 @@ import UserNotifications
 
 @Observable @MainActor
 final class Service {
-    var screens: [Desktop] = []
-    let mac: MacDisplay
-    var current: Desktop
+    let group = DisplayGroup()
+    var mac: MacDisplay { group.current }
     var error: String?
     var connected = false
     var loginStatus = Service.login.status
     var notifications = UNAuthorizationStatus.notDetermined
     static let login = SMAppService.mainApp
 
-    init() {
-        let names = UserDefaults.standard.stringArray(forKey: "screens") ?? ["Main"]
-        let saved = names.filter(Screen.validName).prefix(8).map { Desktop($0) }
-        let main = saved.first ?? Desktop("Main")
-        let display = MacDisplay()
-        mac = display
-        current = display.session
-        screens = saved.isEmpty ? [main] : saved
-    }
-
-    func screen(_ name: String) throws -> Desktop {
-        guard Screen.validName(name) else {
-            throw Failure("Use 1–32 letters, digits, hyphens or underscores. Start with a letter or digit.")
-        }
-        if let existing = screens.first(where: { $0.name.lowercased() == name.lowercased() }) { return existing }
-        guard screens.count < 8 else { throw Failure("Remove a screen first (limit 8).") }
-        let screen = Desktop(name)
-        screens.append(screen)
-        save()
-        return screen
-    }
-
-    func save() { UserDefaults.standard.set(screens.map(\.name), forKey: "screens") }
-
-    func remove(_ screen: Desktop) {
-        guard screens.count > 1 else { return }
-        screen.take()
-        screen.browser?.closeBrowser()
-        screens.removeAll { $0 === screen }
-        if current === screen { current = screens[0] }
-        save()
-    }
-
     func start() throws {
         try Channel.start { [weak self] request, reply in
             Task { @MainActor in
                 do {
-                    guard let self, let name = request["screen"] as? String, let tool = request["tool"] as? String,
+                    guard let self, let tool = request["tool"] as? String,
                         let args = request["arguments"] as? Object
                     else { throw Failure("Invalid request.") }
                     try Tool.validate(tool, args)
                     let activity = ProcessInfo.processInfo.beginActivity(
                         options: [.userInitiatedAllowingIdleSystemSleep], reason: "Run a screen action")
                     defer { ProcessInfo.processInfo.endActivity(activity) }
-                    if tool.hasPrefix("mac_") {
-                        if tool != "mac_status" && !self.current.monitoring { self.current = self.mac.session }
-                        reply(try await self.mac.call(tool, args))
-                    } else {
-                        let screen = try self.screen(name)
-                        if tool != "screen_status" && !self.current.monitoring && !self.mac.connected {
-                            self.current = screen
-                        }
-                        reply(try await screen.call(tool, args))
-                    }
+                    let number = args["display"] as? Int ?? 1
+                    reply(try await self.group.screens[number - 1].call(tool, args))
                 } catch { reply(Reply.text(error.localizedDescription, error: true)) }
             }
         }

@@ -125,7 +125,7 @@ struct MacWindow: Identifiable {
         guard display.contains(frame), frame.contains(point),
             Self.visible().first(where: { $0.frame.contains(point) })?.id == id
         else {
-            throw Failure("Choose an unobscured control on the second display.")
+            throw Failure("Choose an unobscured control on the selected display.")
         }
         let window = try match()
         var hit: AXUIElement?
@@ -139,7 +139,7 @@ struct MacWindow: Identifiable {
             guard let current = node else { break }
             if CFEqual(current, window) {
                 guard let area = hit.frame, display.contains(area), area.contains(point) else {
-                    throw Failure("The app did not expose a control inside the second display.")
+                    throw Failure("The app did not expose a control inside the selected display.")
                 }
                 return hit
             }
@@ -203,7 +203,7 @@ struct MacWindow: Identifiable {
     }
 
     func controls(in display: CGRect) throws -> [Object] {
-        guard display.contains(frame) else { throw Failure("Window is outside the second display.") }
+        guard display.contains(frame) else { throw Failure("Window is outside the selected display.") }
         let window = try match()
         var result: [Object] = []
         var visited = 0

@@ -4,23 +4,14 @@ import Testing
 
 @testable import ScreenCore
 
-@Test func profileNamesCannotBePaths() {
-    for name in ["Main", "qa_02", "Project-A", String(repeating: "A", count: 32)] {
-        #expect(Screen.validName(name))
-    }
-    for name in ["", "..", "../abc", "A/B", "A\n", "A B", "_x", "-flag", String(repeating: "x", count: 33)] {
-        #expect(!Screen.validName(name))
-    }
-}
-
-@Test func webAddressesOnly() throws {
-    #expect(try Screen.webURL("https://example.com/a?b=c").host == "example.com")
-    #expect(try Screen.webURL("http://127.0.0.1:8000").port == 8000)
-    for value in [
-        "file:///tmp", "javascript:void(0)", "chrome://settings", "https://name@example.com", "data:,hi", "https://",
-    ] {
-        #expect(throws: Failure.self) { try Screen.webURL(value) }
-    }
+@Test func nativeDisplayToolset() {
+    #expect(
+        Tool.all.map(\.name) == [
+            "mac_status", "mac_open", "mac_capture", "mac_read",
+            "mac_press", "mac_set_text", "mac_move", "mac_help",
+        ])
+    #expect(Screen.size == CGSize(width: 1440, height: 900))
+    #expect(throws: Failure.self) { try Tool.validate("mac_open", ["app": "Test", "screen": "Main"]) }
 }
 
 @Test func privateHandoffInvalidatesOldInput() throws {
@@ -48,44 +39,17 @@ import Testing
     #expect(state.message == nil)
 }
 
-@Test func windowHitTestingAndDrag() {
-    var box = WindowBox(index: 0)
-    #expect(box.frame.size == CGSize(width: 1440, height: 900))
-    #expect(box.hit(CGPoint(x: 20, y: 20)) == .close)
-    #expect(box.hit(CGPoint(x: 44, y: 20)) == .zoom)
-    #expect(box.hit(CGPoint(x: 500, y: 20)) == .title)
-    #expect(box.hit(CGPoint(x: 500, y: 42)) == .page)
-    #expect(box.local(CGPoint(x: 110, y: 98)) == CGPoint(x: 110, y: 56))
-    box.move(to: CGPoint(x: 1440, y: 900))
-    #expect(!box.maximized)
-    #expect(box.frame.maxX == 1440)
-    #expect(box.frame.maxY == 900)
-    #expect(box.hit(CGPoint(x: 0, y: 0)) == .outside)
-    #expect(box.local(box.viewport.origin) == .zero)
-    box.move(to: CGPoint(x: -100, y: -100))
-    #expect(box.frame.origin == .zero)
-}
-
 @Test func validatesJSONNumbersAndTypes() throws {
     let bad = try JSONSerialization.jsonObject(with: Data(#"{"x":true,"y":0}"#.utf8)) as! Object
-    try Tool.validate("screen_click", ["x": 1439, "y": 899])
+    try Tool.validate("mac_press", ["x": 1439, "y": 899])
     for args: Object in [
         bad, ["x": 1440, "y": 0], ["x": 0.1, "y": 2], ["x": 0], ["x": 0, "y": 0, "button": "other"],
     ] {
-        #expect(throws: Failure.self) { try Tool.validate("screen_click", args) }
+        #expect(throws: Failure.self) { try Tool.validate("mac_press", args) }
     }
-    #expect(throws: Failure.self) { try Tool.validate("screen_window", ["id": 1, "action": "move"]) }
-    #expect(throws: Failure.self) { try Tool.validate("screen_capture", ["path": "/tmp"]) }
+    #expect(throws: Failure.self) { try Tool.validate("mac_move", ["id": 1, "x": 20]) }
+    #expect(throws: Failure.self) { try Tool.validate("mac_capture", ["path": "/tmp"]) }
     #expect(throws: Failure.self) { try Tool.validate("other", [:]) }
-}
-
-@Test func keyboardDoesNotOfferClipboardCommands() throws {
-    #expect(try KeyStroke("Shift+Tab").virtual == 9)
-    #expect(try KeyStroke("Enter").parameters["text"] as? String == "\r")
-    #expect(try KeyStroke("Meta+a").modifiers == 4)
-    for chord in ["Meta+v", "Control+c", "Meta+Shift+x", "Unknown", "Alt+Foo"] {
-        #expect(throws: Failure.self) { try KeyStroke(chord) }
-    }
 }
 
 @Test func toolSchemaAndFraming() throws {

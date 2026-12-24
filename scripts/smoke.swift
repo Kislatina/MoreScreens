@@ -1,5 +1,4 @@
 import AppKit
-import Network
 
 typealias DictionaryJSON = [String: Any]
 
@@ -42,7 +41,7 @@ final class HostProbe {
         {
             let category =
                 app.bundleIdentifier?.hasPrefix("app.morescreens.") == true
-                ? "test app" : app.bundleIdentifier == "com.google.Chrome" ? "Chrome" : "other app"
+                ? "test app" : "other app"
             record("activated " + category)
         }
     }
@@ -84,9 +83,7 @@ final class HostProbe {
     }
 }
 
-let native = CommandLine.arguments.contains("--native")
-let prefix = native ? "mac_" : "screen_"
-let installed = native && CommandLine.arguments.contains("--installed")
+let installed = CommandLine.arguments.contains("--installed")
 let bundle = installed ? "/Applications/MoreScreens.app" : "dist/MoreScreensPreview.app"
 let helper = URL(fileURLWithPath: bundle + "/Contents/Helpers/morescreens-mcp")
 var lastImage: NSBitmapImageRep?
@@ -108,14 +105,13 @@ if CommandLine.arguments.contains("--baseline") {
     exit(0)
 }
 
-func request(_ screen: String, _ method: String, _ params: DictionaryJSON) throws -> DictionaryJSON {
+func request(_ method: String, _ params: DictionaryJSON) throws -> DictionaryJSON {
     let step = params["name"] as? String ?? method
     host.sample(step)
     let process = Process()
     let input = Pipe()
     let output = Pipe()
     process.executableURL = helper
-    process.arguments = ["--screen", screen]
     process.standardInput = input
     process.standardOutput = output
     try process.run()
@@ -145,8 +141,8 @@ func request(_ screen: String, _ method: String, _ params: DictionaryJSON) throw
 }
 
 @discardableResult
-func call(_ screen: String, _ name: String, _ args: DictionaryJSON = [:]) throws -> String {
-    let result = try request(screen, "tools/call", ["name": prefix + name, "arguments": args])
+func call(_ name: String, _ args: DictionaryJSON = [:]) throws -> String {
+    let result = try request("tools/call", ["name": "mac_" + name, "arguments": args])
     let content = (result["content"] as! [DictionaryJSON])[0]
     let text = content["text"] as? String ?? ""
     check(result["isError"] as? Bool != true, "\(name): \(text)")
@@ -163,85 +159,18 @@ func object(_ text: String) throws -> DictionaryJSON {
     try JSONSerialization.jsonObject(with: Data(text.utf8)) as! DictionaryJSON
 }
 
-func browserCheck() throws {
-    // Exercise the packaged bridge. The fixture accepts connections only on IPv4 loopback.
-    let page = """
-        <!doctype html><meta charset="utf-8"><title>MoreScreens input test</title>
-        <style>body{margin:0;height:3000px}input{width:350px;height:60px}</style>
-        <input id="field"><main id="state">Ready</main><p id="saved"></p>
-        <script>
-        saved.textContent = localStorage.getItem('saved') || 'No profile state'
-        field.oninput = () => { state.textContent = field.value; localStorage.setItem('saved',field.value) }
-        field.onkeydown = e => { if(e.key==='Enter') state.textContent = 'Submitted ' + field.value }
-        onscroll = () => state.textContent = 'Scrolled ' + window.scrollY
-        </script>
-        """
-    let parameters = NWParameters.tcp
-    parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
-    let listener = try NWListener(using: parameters)
-    let queue = DispatchQueue(label: "local-fixture")
-    let ready = DispatchSemaphore(value: 0)
-    listener.stateUpdateHandler = { if case .ready = $0 { ready.signal() } }
-    listener.newConnectionHandler = { connection in
-        connection.start(queue: queue)
-        connection.receive(minimumIncompleteLength: 1, maximumLength: 16384) { _, _, _, _ in
-            let header =
-                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: \(page.utf8.count)\r\nConnection: close\r\n\r\n"
-            connection.send(
-                content: Data((header + page).utf8), completion: .contentProcessed { _ in connection.cancel() })
-        }
-    }
-    listener.start(queue: queue)
-    check(ready.wait(timeout: .now() + 4) == .success, "Could not start the test page.")
-    let address = "http://127.0.0.1:\(listener.port!.rawValue)/"
-    func expectPage(_ screen: String, _ expected: String) throws {
-        for _ in 0..<20 {
-            if try call(screen, "read").contains(expected) { return }
-            Thread.sleep(forTimeInterval: 0.1)
-        }
-        check(false, "Expected page text '\(expected)'")
-    }
-
-    let a = "CheckA"
-    let b = "CheckB"
+func checkProtocol() throws {
     let initReply = try request(
-        a, "initialize",
+        "initialize",
         [
             "protocolVersion": "2025-11-25", "capabilities": DictionaryJSON(),
             "clientInfo": ["name": "smoke", "version": "1"],
         ])
     check(initReply["protocolVersion"] as? String == "2025-11-25", "Protocol negotiation failed.")
-    let tools = try request(a, "tools/list", [:])["tools"] as! [DictionaryJSON]
-    check(tools.count == 20, "Unexpected tool count.")
-    for name in [a, b] {
-        let status = try object(call(name, "status"))
-        check(
-            (status["windows"] as? [DictionaryJSON])?.isEmpty == true,
-            "Start with empty, agent-controlled CheckA and CheckB preview screens.")
-    }
-    let first = try object(call(a, "open", ["url": address]))["front"] as! Int
-    try expectPage(a, "Ready")
-    try call(a, "click", ["x": 80, "y": 70])
-    try call(a, "type", ["text": "Input 42"])
-    try call(a, "key", ["key": "Enter"])
-    try expectPage(a, "Submitted Input 42")
-    try call(a, "capture")
-    let other = try object(call(b, "open", ["url": address]))["front"] as! Int
-    try expectPage(b, "No profile state")
-    let second = try object(call(a, "open", ["url": address]))["front"] as! Int
-    try expectPage(a, "Input 42")
-    try call(a, "drag", ["x": 500, "y": 100, "toX": 620, "toY": 180])
-    let status = try object(call(a, "status"))
-    let bounds = (status["windows"] as! [DictionaryJSON]).last!
-    check(bounds["x"] as? Int == 240 && bounds["y"] as? Int == 160, "Drag did not move the window.")
-    try call(a, "capture")
-    try call(a, "window", ["id": second, "action": "close"])
-    try call(a, "move", ["x": 600, "y": 480])
-    try call(a, "scroll", ["x": 600, "y": 480, "dy": 280])
-    try expectPage(a, "Scrolled")
-    try call(a, "window", ["id": first, "action": "close"])
-    try call(b, "window", ["id": other, "action": "close"])
-    listener.cancel()
+    let tools = try request("tools/list", [:])["tools"] as! [DictionaryJSON]
+    check(
+        tools.count == 8 && tools.allSatisfy { ($0["name"] as? String)?.hasPrefix("mac_") == true },
+        "Unexpected tools.")
 }
 
 func nativeCheck() throws {
@@ -249,7 +178,7 @@ func nativeCheck() throws {
     let id = "app.morescreens.testwindow"
     check(Bundle(url: fixture)?.bundleIdentifier == id, "Build the test window with scripts/fixture.sh.")
     check(NSRunningApplication.runningApplications(withBundleIdentifier: id).isEmpty, "Fixture is already running.")
-    let initial = try object(call("Main", "status"))
+    let initial = try object(call("status"))
     check(
         initial["owner"] as? String == "agent" && initial["busy"] as? Bool == false,
         "Release the test display before testing.")
@@ -257,18 +186,32 @@ func nativeCheck() throws {
         initial["accessibility"] as? Bool == true && initial["screenRecording"] as? Bool == true,
         "Grant Accessibility and Screen Recording to MoreScreens first.")
     check((initial["windows"] as? [DictionaryJSON] ?? []).isEmpty, "Use an empty test display.")
-    let opened = try object(call("Main", "open", ["app": fixture.path]))
+    if initial["connected"] as? Bool == false {
+        check(initial["autoConnect"] as? Bool == true, "Reconnect the display in MoreScreens first.")
+        let missing = try request(
+            "tools/call",
+            [
+                "name": "mac_open", "arguments": ["app": "/missing/MoreScreensTest.app"],
+            ])
+        check(missing["isError"] as? Bool == true, "An invalid target was accepted.")
+        let status = try object(call("status"))
+        check(status["connected"] as? Bool == false, "An invalid target attached a display.")
+    }
+    let opened = try object(call("open", ["app": fixture.path]))
     let windows = opened["windows"] as! [DictionaryJSON]
     check(windows.count == 1 && windows.first?["app"] as? String == "DisplayFixture", "Unexpected native window.")
     let window = windows[0]["id"] as! Int
-    let placed = try object(call("Main", "move", ["id": window, "x": 110, "y": 120]))
+    let reused = try object(call("open", ["app": id]))
+    let current = reused["windows"] as? [DictionaryJSON]
+    check(current?.count == 1 && current?.first?["id"] as? Int == window, "Expected the existing display window.")
+    let placed = try object(call("move", ["id": window, "x": 110, "y": 120]))
     guard let moved = (placed["windows"] as? [DictionaryJSON])?.first(where: { $0["id"] as? Int == window }) else {
         check(false, "Window disappeared during placement.")
         return
     }
     check(moved["x"] as? Int == 110 && moved["y"] as? Int == 120, "Window did not move.")
     func controls() throws -> [DictionaryJSON] {
-        try object(call("Main", "read", ["id": window]))["controls"] as! [DictionaryJSON]
+        try object(call("read", ["id": window]))["controls"] as! [DictionaryJSON]
     }
     let items = try controls()
     guard let field = items.first(where: { $0["role"] as? String == "AXTextField" && $0["secure"] == nil }),
@@ -282,18 +225,18 @@ func nativeCheck() throws {
     check(secure["value"] == nil, "Secure field exposed a value.")
     for target in [apply, secure] {
         let rejected = try request(
-            "Main", "tools/call",
+            "tools/call",
             ["name": "mac_set_text", "arguments": point(target).merging(["text": "No"]) { _, v in v }])
         check(rejected["isError"] as? Bool == true, "Unsupported input was accepted.")
     }
     var args = point(field)
     args["text"] = "Hello"
-    try call("Main", "set_text", args)
-    try call("Main", "press", point(apply))
+    try call("set_text", args)
+    try call("press", point(apply))
     host.settle("Apply")
     let result = try controls()
     check(result.contains { $0["value"] as? String == "Received Hello" }, "Apply did not update the label.")
-    try call("Main", "capture")
+    try call("capture")
     let height = moved["height"] as! Int
     let marker = lastImage?.colorAt(x: 110 + 405, y: 120 + height - 35)?.usingColorSpace(.deviceRGB)
     check(
@@ -307,10 +250,8 @@ func nativeCheck() throws {
     }
 }
 
-if native { try nativeCheck() } else { try browserCheck() }
+try checkProtocol()
+try nativeCheck()
 host.verify()
-print(
-    native
-        ? "PASS: native launch, move, AX read, input, rejection, press and display pixels."
-        : "PASS: browser input, screenshots, windows, drag, scroll and profile isolation.")
+print("PASS: native launch, move, AX read, input, rejection, press and display pixels.")
 print("No observed foreground, primary display, pointer, click or key-down changes.")
