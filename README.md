@@ -15,7 +15,7 @@ While running, the app checks `api.justmore.space` every two hours. Sparkle veri
 ## Use the displays
 
 1. Open MoreScreens. Allow **Accessibility** for window placement, controls and pointer protection, and **Screen Recording** for previews and screenshots. If macOS requests a restart, use **More → Quit MoreScreens** and reopen the installed app.
-2. Choose **Connect Agent** to copy the configuration. Choose **Connect Display** when you are ready for a display change. macOS can briefly refresh or resize the main screen when connecting or removing a virtual monitor.
+2. Choose **Copy Agent Prompt** and paste the prompt to your agent. It connects itself and tells you what is left to do. Choose **Connect Display** when you are ready for a display change. macOS can briefly refresh or resize the main screen when connecting or removing a virtual monitor.
 3. Choose **+** for each additional workspace. In the default **One shared monitor** layout, adding workspaces leaves the monitor count, resolution and positions unchanged.
 4. Choose **All Displays** for a live grid. Select a preview to focus that display in the viewer, or use **Switch Display**. Closing the viewer with **⌘W** keeps the monitor connected.
 5. To share an existing window, choose **Move Window** on the target display. You can also choose **Open App** on an empty display or drop a local `.app` onto the viewer. These actions pause the agent on the selected display. Choose **Return to Agent** to resume.
@@ -77,7 +77,9 @@ The installed app uses [SMAppService.mainApp](https://developer.apple.com/docume
 
 ## Connect an agent
 
-Open **More → Connect Agent** to copy the [MCP stdio](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports) configuration. It uses the actual location of the app. If you move the app, update the path in your client.
+Choose **Copy Agent Prompt** in the toolbar or the **More** menu and paste it to an agent you trust on this Mac. The prompt contains the exact path of your copy and instructions for Codex, Claude Code, Gemini CLI, Antigravity, VS Code, Cursor, Claude Desktop and other clients. The agent checks MoreScreens, adds the [MCP stdio](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports) server to its own user configuration and lists the steps that only you can do. Then start a new session.
+
+The prompt asks for the display you are viewing. If you move the app, copy the prompt again. To set up a client yourself, use the sections below.
 
 ### Codex CLI
 
@@ -90,6 +92,12 @@ Start a new session after installing or upgrading. An existing stdio connection 
 > Call mac_status. Report whether Mac Display is ready. If I have shared a test window, inspect it with mac_read and describe its controls without changing anything.
 
 To disconnect this client, run `codex mcp remove morescreens-main`.
+
+### Claude Code
+
+```sh
+claude mcp add --scope user morescreens-main -- /Applications/MoreScreens.app/Contents/Helpers/morescreens-mcp
+```
 
 ### Other stdio clients
 

@@ -1,16 +1,14 @@
+import ScreenCore
 import SwiftUI
 
 struct Viewer: View {
     let service: Service
-    @State private var sheet: Sheet?
+    @State private var settings = false
+    @State private var copies = 0
+    @State private var copied = false
     @State private var targeted = false
     @State private var adding = false
     private var group: DisplayGroup { service.group }
-
-    enum Sheet: String, Identifiable {
-        case connect, settings
-        var id: String { rawValue }
-    }
 
     private var mac: MacDisplay { service.mac }
     private var session: DisplaySession { mac.session }
@@ -43,6 +41,20 @@ struct Viewer: View {
         } isTargeted: {
             targeted = $0 && !group.overview
         }
+        .overlay(alignment: .bottom) {
+            if copied {
+                Label("Prompt copied. Paste it to your agent.", systemImage: "checkmark")
+                    .font(.headline).padding(.horizontal, 18).padding(.vertical, 12)
+                    .glassEffect().padding(.bottom, 20)
+                    .transition(.opacity)
+            }
+        }
+        .animation(.default, value: copied)
+        .task(id: copies) {
+            guard copied else { return }
+            try? await Task.sleep(for: .seconds(4))
+            if !Task.isCancelled { copied = false }
+        }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if !group.overview, let message = session.control.message { helpBanner(message) }
         }
@@ -54,12 +66,7 @@ struct Viewer: View {
         .toolbar { controls }
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         .frame(minWidth: 720, minHeight: 480)
-        .sheet(item: $sheet) { kind in
-            switch kind {
-            case .settings: Preferences(service: service)
-            case .connect: Connection(service: service)
-            }
-        }
+        .sheet(isPresented: $settings) { Preferences(service: service) }
         .confirmationDialog("Add another display?", isPresented: $adding, titleVisibility: .visible) {
             if let screen = group.next {
                 Button("Connect \(screen.session.name)") { add(screen) }
@@ -83,6 +90,19 @@ struct Viewer: View {
         } message: {
             Text(service.error ?? session.error ?? "")
         }
+    }
+
+    private func copyPrompt() {
+        do {
+            let prompt = try AgentPrompt.text(app: Bundle.main.bundleURL, display: mac.number)
+            NSPasteboard.general.clearContents()
+            guard NSPasteboard.general.setString(prompt, forType: .string) else {
+                throw Failure("Could not copy the prompt. Try again.")
+            }
+            copied = true
+            copies += 1
+            AccessibilityNotification.Announcement("Prompt copied. Paste it to your agent.").post()
+        } catch { service.error = error.localizedDescription }
     }
 
     private func add(_ screen: MacDisplay) {
@@ -153,20 +173,21 @@ struct Viewer: View {
                         .labelStyle(.titleAndIcon)
                         .help("Pause agent input and hide this display from the agent")
                 } else {
-                    Button("Connect Agent", systemImage: "cable.connector") { sheet = .connect }
+                    Button("Copy Agent Prompt", systemImage: "doc.on.doc", action: copyPrompt)
                         .labelStyle(.titleAndIcon)
+                        .help("Copy setup instructions to paste to an agent you trust")
                 }
             }
         }
         ToolbarItem(placement: .primaryAction) {
             Menu("More", systemImage: "ellipsis") {
-                Button("Connect Agent…", systemImage: "cable.connector") { sheet = .connect }
+                Button("Copy Agent Prompt", systemImage: "doc.on.doc", action: copyPrompt)
                 if mac.connected && !group.overview {
                     Button("Disconnect \(session.name)", systemImage: "display.trianglebadge.exclamationmark") {
                         Task { [mac] in await group.disconnect(mac) }
                     }.disabled(group.changing)
                 }
-                Button("Settings…", systemImage: "gearshape") { sheet = .settings }
+                Button("Settings…", systemImage: "gearshape") { settings = true }
                 Divider()
                 Button("Close Viewer", systemImage: "xmark") { NSApp.keyWindow?.performClose(nil) }
                 Button("Quit MoreScreens", systemImage: "power") { NSApp.terminate(nil) }

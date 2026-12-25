@@ -2,68 +2,6 @@ import ScreenCore
 import ServiceManagement
 import SwiftUI
 
-struct Connection: View {
-    let service: Service
-    @Environment(\.dismiss) var dismiss
-    @State private var copied = false
-    @State private var format = 0
-
-    var config: String {
-        let path = Bundle.main.bundleURL.appending(path: "Contents/Helpers/morescreens-mcp").path
-        if format == 0 {
-            let quoted = path.replacingOccurrences(of: "'", with: "'\\''")
-            return "codex mcp add morescreens-main -- '\(quoted)'"
-        }
-        let entry: Object = ["command": path]
-        let json = ["mcpServers": ["morescreens-main": entry]]
-        let data = try? JSONSerialization.data(
-            withJSONObject: json, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
-        return String(decoding: data ?? Data(), as: UTF8.self)
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("Connect Agent").font(.title2.weight(.semibold))
-            Picker("Client", selection: $format) {
-                Text("Codex CLI").tag(0)
-                Text("MCP JSON").tag(1)
-            }
-            .labelsHidden().pickerStyle(.segmented)
-            .onChange(of: format) { copied = false }
-            Text(
-                format == 0
-                    ? "Run this command in Terminal, then open a new Codex session."
-                    : "Merge this entry into your client’s MCP configuration and reconnect."
-            )
-            .fixedSize(horizontal: false, vertical: true)
-            Text(config).font(.system(.body, design: .monospaced))
-                .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
-                .padding(14).background(.quaternary, in: .rect(cornerRadius: 12))
-            Text(
-                "To target this display, pass display = \(service.mac.number) on each tool call. Connected clients can select other displays too. Only connect trusted clients."
-            )
-            .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            if service.notifications == .notDetermined {
-                Button("Enable help notifications…", systemImage: "bell") {
-                    Task { await service.enableNotifications() }
-                }.buttonStyle(.link)
-            }
-            HStack {
-                Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
-                Spacer()
-                Button(
-                    copied ? "Copied" : format == 0 ? "Copy Command" : "Copy JSON",
-                    systemImage: copied ? "checkmark" : "doc.on.doc"
-                ) {
-                    NSPasteboard.general.clearContents()
-                    copied = NSPasteboard.general.setString(config, forType: .string)
-                }.buttonStyle(.glassProminent)
-            }
-        }
-        .padding(24).frame(width: 490)
-    }
-}
-
 struct Preferences: View {
     @Bindable var service: Service
     @Environment(\.dismiss) var dismiss
